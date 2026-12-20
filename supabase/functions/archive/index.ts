@@ -10,10 +10,12 @@ const baseUrl = Deno.env.get("SUPABASE_URL");
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const archivePin = Deno.env.get("ARCHIVE_PIN");
 const sessionSecret = Deno.env.get("ARCHIVE_SESSION_SECRET");
+const videoCompressSecret = Deno.env.get("VIDEO_COMPRESS_SECRET");
 const maxArchiveVideoSize = 50 * 1024 * 1024;
 const maxSecretRoomVideoSize = 20 * 1024 * 1024;
 const maxFunctionRequestSize = 10 * 1024 * 1024;
 const allowedVideoTypes = new Set(["video/mp4", "video/webm", "video/quicktime", "video/3gpp"]);
+const maxVideoCompressionInputSize = 150 * 1024 * 1024;
 
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -37,6 +39,33 @@ async function hmac(value: string) {
     ["sign"],
   );
   return bytesToBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(value))));
+}
+
+async function makeVideoCompressionToken(maxOutputBytes: number) {
+  if (!videoCompressSecret || videoCompressSecret.length < 32) {
+    throw new Error("Layanan kompresi video belum dikonfigurasi.");
+  }
+  if (maxOutputBytes !== maxArchiveVideoSize && maxOutputBytes !== maxSecretRoomVideoSize) {
+    throw new Error("Batas ukuran kompresi tidak valid.");
+  }
+  const expiresAt = Math.floor(Date.now() / 1000) + 300;
+  const payload = bytesToBase64Url(encoder.encode(JSON.stringify({
+    expiresAt,
+    maxInputBytes: maxVideoCompressionInputSize,
+    maxOutputBytes,
+    nonce: crypto.randomUUID(),
+  })));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(videoCompressSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = bytesToBase64Url(new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, encoder.encode(payload)),
+  ));
+  return `${payload}.${signature}`;
 }
 
 async function hash(value: string) {
@@ -464,6 +493,8 @@ async function handleSecretRoom(request: Request, body: Record<string, unknown>)
   if (!roomId) return response({ error: "Sesi ruang rahasia berakhir. Masukkan sandi lagi." }, 401);
 
   switch (body.action) {
+    case "secret_room_video_compress_token":
+      return response({ token: await makeVideoCompressionToken(maxSecretRoomVideoSize) });
     case "secret_room_list": {
       const stories = await rest(
         `secret_room_stories?room_id=eq.${roomId}&select=id,title,body,created_at&order=created_at.desc`,
@@ -608,6 +639,8 @@ async function handleAuthorized(request: Request, body: Record<string, unknown>)
   if (!await isValidSession(token)) return response({ error: "Sesi arsip berakhir. Masukkan PIN lagi." }, 401);
 
   switch (body.action) {
+    case "video_compress_token":
+      return response({ token: await makeVideoCompressionToken(maxArchiveVideoSize) });
     case "list": {
       const stories = await rest("archive_stories?select=id,title,body,created_at&order=created_at.desc");
       const photos = await rest("archive_photos?select=id,object_name,caption,created_at&order=created_at.desc");

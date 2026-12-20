@@ -438,130 +438,57 @@ function getVideoContentType(file, maxSize) {
   return contentType;
 }
 
-async function compressVideoForUpload(file, maxSize, reportProgress) {
-  const video = document.createElement('video');
-  const canvas = document.createElement('canvas');
-  const objectUrl = URL.createObjectURL(file);
-  let sourceStream = null;
-  let outputStream = null;
-  let animationFrame = null;
-  video.preload = 'auto';
-  video.playsInline = true;
-  video.muted = true;
-  video.src = objectUrl;
-
-  try {
-    await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Video terlalu lama dibuka untuk dikompres.')), 30_000);
-      video.addEventListener('loadedmetadata', () => {
-        clearTimeout(timeout);
-        resolve();
-      }, { once: true });
-      video.addEventListener('error', () => {
-        clearTimeout(timeout);
-        reject(new Error('Browser tidak dapat membaca video ini untuk dikompres.'));
-      }, { once: true });
-    });
-
-    if (!Number.isFinite(video.duration) || video.duration <= 0) {
-      throw new Error('Durasi video tidak dapat dibaca untuk kompresi otomatis.');
-    }
-    const captureStream = video.captureStream || video.mozCaptureStream;
-    if (typeof captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
-      throw new Error('Browser ini tidak mendukung kompresi video otomatis. Coba Chrome terbaru atau pilih video di bawah batas ukuran.');
-    }
-
-    sourceStream = captureStream.call(video);
-    if (!sourceStream.getVideoTracks().length) {
-      throw new Error('Browser tidak dapat membaca gambar video untuk dikompres.');
-    }
-    const scale = Math.min(1, 720 / video.videoHeight);
-    canvas.width = Math.max(2, Math.floor(video.videoWidth * scale / 2) * 2);
-    canvas.height = Math.max(2, Math.floor(video.videoHeight * scale / 2) * 2);
-    const context = canvas.getContext('2d', { alpha: false });
-    if (!context || typeof canvas.captureStream !== 'function') {
-      throw new Error('Browser tidak mendukung pengubahan resolusi video untuk kompresi.');
-    }
-    outputStream = canvas.captureStream(24);
-    sourceStream.getAudioTracks().forEach((track) => outputStream.addTrack(track));
-    sourceStream.getVideoTracks().forEach((track) => track.stop());
-
-    const mimeTypes = [
-      'video/webm;codecs=vp9,opus',
-      'video/webm;codecs=vp8,opus',
-      'video/webm',
-      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-      'video/mp4',
-    ];
-    const mimeType = typeof MediaRecorder.isTypeSupported === 'function'
-      ? mimeTypes.find((type) => MediaRecorder.isTypeSupported(type))
-      : '';
-    if (!mimeType) {
-      throw new Error('Browser ini tidak menyediakan format kompresi video yang didukung.');
-    }
-
-    const targetSize = Math.floor(maxSize * 0.8);
-    const audioBitrate = 96_000;
-    const targetBitrate = Math.max(64_000, Math.floor((targetSize * 8) / video.duration - audioBitrate));
-    const chunks = [];
-    const recorder = new MediaRecorder(outputStream, {
-      mimeType,
-      videoBitsPerSecond: targetBitrate,
-      audioBitsPerSecond: audioBitrate,
-    });
-    const result = await new Promise((resolve, reject) => {
-      let settled = false;
-      const fail = (error) => {
-        if (settled) return;
-        settled = true;
-        if (recorder.state !== 'inactive') recorder.stop();
-        reject(error);
-      };
-      recorder.addEventListener('dataavailable', (event) => {
-        if (event.data.size) chunks.push(event.data);
-      });
-      recorder.addEventListener('error', () => fail(new Error('Browser gagal mengompres video ini.')));
-      recorder.addEventListener('stop', () => {
-        if (settled) return;
-        settled = true;
-        resolve(new Blob(chunks, { type: recorder.mimeType || mimeType }));
-      }, { once: true });
-      video.addEventListener('timeupdate', () => {
-        reportProgress(Math.min(99, Math.floor((video.currentTime / video.duration) * 100)));
-      });
-      video.addEventListener('ended', () => {
-        if (recorder.state !== 'inactive') recorder.stop();
-      }, { once: true });
-      const drawFrame = () => {
-        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-          context.drawImage(video, 0, 0, canvas.width, canvas.height);
-        }
-        if (!video.paused && !video.ended) animationFrame = requestAnimationFrame(drawFrame);
-      };
-      recorder.start(1000);
-      video.play()
-        .then(() => { animationFrame = requestAnimationFrame(drawFrame); })
-        .catch(() => fail(new Error('Browser tidak dapat memutar video untuk kompresi.')));
-    });
-
-    if (result.size > maxSize) {
-      const maxSizeMb = (maxSize / (1024 * 1024)).toFixed(0);
-      throw new Error(`Video tetap lebih dari ${maxSizeMb} MB setelah dikompres. Coba video yang lebih pendek atau beresolusi lebih rendah.`);
-    }
-    const outputType = result.type.split(';')[0].trim().toLowerCase();
-    const outputExtension = outputType === 'video/webm' ? 'webm' : 'mp4';
-    const baseName = file.name.replace(/\.[^.]+$/, '');
-    reportProgress(100);
-    return new File([result], `${baseName}-compressed.${outputExtension}`, { type: outputType });
-  } finally {
-    if (animationFrame !== null) cancelAnimationFrame(animationFrame);
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
-    outputStream?.getTracks().forEach((track) => track.stop());
-    sourceStream?.getTracks().forEach((track) => track.stop());
-    URL.revokeObjectURL(objectUrl);
+async function compressVideoForUpload(file, maxSize, reportProgress, action, session) {
+  const serviceUrl = supabaseConfig?.videoCompressorUrl;
+  if (!serviceUrl?.startsWith('https://') || serviceUrl.includes('YOUR_')) {
+    throw new Error('Server kompresi belum dikonfigurasi. Isi videoCompressorUrl di supabase-config.js.');
   }
+  const tokenAction = action === 'secret_room_video_upload'
+    ? 'secret_room_video_compress_token'
+    : 'video_compress_token';
+  const { token } = await callArchive(tokenAction, { maxOutputBytes: maxSize }, session);
+  if (typeof token !== 'string' || !token) throw new Error('Supabase tidak memberikan token kompresi yang valid.');
+  const contentType = getVideoContentType(file);
+
+  const output = await new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', `${serviceUrl.replace(/\/$/, '')}/compress`);
+    request.responseType = 'blob';
+    request.setRequestHeader('Authorization', `Bearer ${token}`);
+    request.setRequestHeader('Content-Type', contentType);
+    request.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) reportProgress(Math.round((event.loaded / event.total) * 30), 'upload');
+    });
+    request.upload.addEventListener('load', () => reportProgress(30, 'encode'));
+    request.addEventListener('progress', (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        reportProgress(30 + Math.round((event.loaded / event.total) * 70), 'download');
+      }
+    });
+    request.addEventListener('load', async () => {
+      if (request.status < 200 || request.status >= 300) {
+        let message = `Server kompresi gagal (HTTP ${request.status}).`;
+        try {
+          const error = JSON.parse(await request.response.text());
+          if (typeof error.error === 'string') message = error.error;
+        } catch {
+          // Keep the HTTP status when the compressor does not return JSON.
+        }
+        reject(new Error(message));
+        return;
+      }
+      resolve(request.response);
+    });
+    request.addEventListener('error', () => reject(new Error('Koneksi ke server kompresi terputus.')));
+    request.addEventListener('abort', () => reject(new Error('Kompresi video dibatalkan.')));
+    request.send(file);
+  });
+
+  if (!(output instanceof Blob) || !output.size) throw new Error('Server kompresi mengirim file kosong.');
+  if (output.size > maxSize) throw new Error('Hasil kompresi server masih melebihi batas ukuran.');
+  const baseName = file.name.replace(/\.[^.]+$/, '');
+  reportProgress(100, 'done');
+  return new File([output], `${baseName}-compressed.mp4`, { type: 'video/mp4' });
 }
 
 function uploadSignedVideo(file, contentType, upload, onProgress) {
@@ -686,7 +613,18 @@ function setupVideoUpload({ inputs, pickers, captionInput, selection, form, ui, 
         const compressedVideo = await compressVideoForUpload(
           selectedVideo,
           ui.maxVideoSize,
-          (percent) => ui.status(`Mengompres video dalam resolusi maksimal 720p (${percent}%)…`),
+          (percent, stage) => {
+            const message = stage === 'upload'
+              ? `Mengirim video ke server kompresi (${percent}%)…`
+              : stage === 'encode'
+                ? 'Server sedang mengompres video…'
+                : stage === 'download'
+                  ? `Mengunduh hasil kompresi (${percent}%)…`
+                  : `Kompresi server selesai (${percent}%).`;
+            ui.status(message);
+          },
+          action,
+          ui.getSession(),
         );
         selectedVideo = compressedVideo;
         selection.textContent = `${originalName} · dikompres menjadi ${(compressedVideo.size / (1024 * 1024)).toFixed(1)} MB`;
