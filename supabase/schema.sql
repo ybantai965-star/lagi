@@ -107,6 +107,9 @@ create table if not exists public.secret_room_stories (
   body text not null check (char_length(body) between 1 and 5000),
   created_at timestamptz not null default now()
 );
+alter table public.secret_room_stories
+  add column if not exists theme text not null default 'aurora'
+  check (theme in ('aurora', 'sunset', 'sakura', 'ocean', 'lavender', 'emerald', 'golden', 'rose', 'midnight', 'celestial'));
 alter table public.secret_room_stories enable row level security;
 revoke all on public.secret_room_stories from anon, authenticated;
 grant all on public.secret_room_stories to service_role;
@@ -165,8 +168,8 @@ begin
   perform pg_advisory_xact_lock(hashtext('secret_room_videos:' || p_room_id::text)::bigint);
   delete from public.secret_room_videos
   where room_id = p_room_id and upload_expires_at <= now();
-  if (select count(*) from public.secret_room_videos where room_id = p_room_id) >= 5 then
-    raise exception 'Ruang ini sudah mencapai batas maksimal 5 video.';
+  if (select count(*) from public.secret_room_videos where room_id = p_room_id) >= 1 then
+    raise exception 'Ruang ini sudah mencapai batas maksimal 1 video.';
   end if;
 
   insert into public.secret_room_videos (id, room_id, object_name, caption, content_type, upload_expires_at)

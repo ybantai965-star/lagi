@@ -91,6 +91,7 @@ const secretRoomLock = document.querySelector('#secret-room-lock');
 const secretRoomStoryForm = document.querySelector('#secret-room-story-form');
 const secretRoomStoryTitle = document.querySelector('#secret-room-story-title');
 const secretRoomStoryBody = document.querySelector('#secret-room-story-body');
+const secretRoomStoryTheme = document.querySelector('#secret-room-story-theme');
 const secretRoomStoryList = document.querySelector('#secret-room-story-list');
 const secretRoomPhotoList = document.querySelector('#secret-room-photo-list');
 const secretRoomPhotoCount = document.querySelector('#secret-room-photo-count');
@@ -126,6 +127,7 @@ let archiveVideos = [];
 let secretRoomVideos = [];
 let secretRoomStories = [];
 const maxArchivePhotos = 20;
+const secretStoryThemes = new Set(['aurora', 'sunset', 'sakura', 'ocean', 'lavender', 'emerald', 'golden', 'rose', 'midnight', 'celestial']);
 function setArchiveStatus(message, state = 'info') {
   if (archiveStatus) {
     archiveStatus.textContent = message;
@@ -199,6 +201,10 @@ function renderStories(stories, target = storyList, deleteAction = 'delete', ref
   stories.forEach((story) => {
     const article = document.createElement('article');
     article.className = 'story-entry';
+    if (target === secretRoomStoryList) {
+      const theme = secretStoryThemes.has(story.theme) ? story.theme : 'aurora';
+      article.classList.add('secret-story-card', `secret-story-card--${theme}`);
+    }
     const title = document.createElement('h5');
     title.textContent = story.title;
     const time = document.createElement('time');
@@ -227,28 +233,77 @@ function renderStories(stories, target = storyList, deleteAction = 'delete', ref
 
 const archivePhotoUi = {
   list: photoList, count: photoCount, empty: photoEmpty, form: photoUploadForm,
-  deleteAction: 'delete_photo', refresh: refreshArchive, status: setArchiveStatus,
+  deleteAction: 'delete_photo', captionAction: 'photo_caption_update', refresh: refreshArchive, status: setArchiveStatus,
   getSession: () => archiveSession, getPhotos: () => archivePhotos, setPhotos: (photos) => { archivePhotos = photos; },
 };
 const secretRoomPhotoUi = {
   list: secretRoomPhotoList, count: secretRoomPhotoCount, empty: secretRoomPhotoEmpty, form: secretRoomPhotoForm,
-  deleteAction: 'secret_room_photo_delete', refresh: refreshSecretRoom, status: setSecretRoomStatus,
+  deleteAction: 'secret_room_photo_delete', captionAction: 'secret_room_photo_caption_update', refresh: refreshSecretRoom, status: setSecretRoomStatus,
   getSession: () => secretRoomSession, getPhotos: () => secretRoomPhotos, setPhotos: (photos) => { secretRoomPhotos = photos; },
 };
 const archiveVideoUi = {
   list: archiveVideoList, count: archiveVideoCount, empty: archiveVideoEmpty, form: archiveVideoForm,
   maxVideos: 2,
   maxVideoSize: 50 * 1024 * 1024,
-  deleteAction: 'video_delete', refresh: refreshArchive, status: setArchiveStatus,
+  deleteAction: 'video_delete', captionAction: 'video_caption_update', refresh: refreshArchive, status: setArchiveStatus,
   getSession: () => archiveSession, getVideos: () => archiveVideos, setVideos: (videos) => { archiveVideos = videos; },
 };
 const secretRoomVideoUi = {
   list: secretRoomVideoList, count: secretRoomVideoCount, empty: secretRoomVideoEmpty, form: secretRoomVideoForm,
-  maxVideos: 5,
+  maxVideos: 1,
   maxVideoSize: 20 * 1024 * 1024,
-  deleteAction: 'secret_room_video_delete', refresh: refreshSecretRoom, status: setSecretRoomStatus,
+  deleteAction: 'secret_room_video_delete', captionAction: 'secret_room_video_caption_update', refresh: refreshSecretRoom, status: setSecretRoomStatus,
   getSession: () => secretRoomSession, getVideos: () => secretRoomVideos, setVideos: (videos) => { secretRoomVideos = videos; },
 };
+
+function addCaptionEditor(figure, caption, media, ui) {
+  const editor = document.createElement('form');
+  editor.className = 'media-caption-editor';
+  editor.hidden = true;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.maxLength = 200;
+  input.value = media.caption || '';
+  input.setAttribute('aria-label', 'Caption media');
+  input.placeholder = 'Tulis caption (maks. 200 karakter)';
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.textContent = 'Simpan caption';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Batal';
+  const edit = document.createElement('button');
+  edit.className = 'media-caption-edit';
+  edit.type = 'button';
+  edit.textContent = 'Ubah caption';
+  edit.addEventListener('click', () => {
+    editor.hidden = false;
+    edit.hidden = true;
+    input.focus();
+  });
+  cancel.addEventListener('click', () => {
+    input.value = media.caption || '';
+    editor.hidden = true;
+    edit.hidden = false;
+  });
+  editor.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    cancel.disabled = true;
+    try {
+      await callArchive(ui.captionAction, { id: media.id, caption: input.value }, ui.getSession());
+      await ui.refresh();
+      ui.status('Caption berhasil diperbarui.', 'success');
+    } catch (error) {
+      ui.status(error.message || 'Caption gagal diperbarui.', 'error');
+      save.disabled = false;
+      cancel.disabled = false;
+    }
+  });
+  editor.append(input, save, cancel);
+  caption.textContent = media.caption || 'Tanpa caption';
+  return { edit, editor };
+}
 
 function renderPhotos(photos, ui = archivePhotoUi) {
   if (!ui.list || !ui.empty || !ui.count || !ui.form) return;
@@ -265,6 +320,7 @@ function renderPhotos(photos, ui = archivePhotoUi) {
     image.loading = 'lazy';
     const caption = document.createElement('figcaption');
     caption.textContent = photo.caption || 'Tanpa caption';
+    const captionControls = addCaptionEditor(figure, caption, photo, ui);
     const remove = document.createElement('button');
     remove.className = 'photo-delete';
     remove.type = 'button';
@@ -281,7 +337,7 @@ function renderPhotos(photos, ui = archivePhotoUi) {
         remove.disabled = false;
       }
     });
-    figure.append(image, caption, remove);
+    figure.append(image, caption, captionControls.edit, captionControls.editor, remove);
     ui.list.append(figure);
   });
 
@@ -309,6 +365,7 @@ function renderVideos(videos, ui = archiveVideoUi) {
     player.setAttribute('aria-label', video.caption || 'Video kenangan pribadi');
     const caption = document.createElement('figcaption');
     caption.textContent = video.caption || 'Tanpa caption';
+    const captionControls = addCaptionEditor(figure, caption, video, ui);
     const remove = document.createElement('button');
     remove.className = 'photo-delete';
     remove.type = 'button';
@@ -325,7 +382,7 @@ function renderVideos(videos, ui = archiveVideoUi) {
         remove.disabled = false;
       }
     });
-    figure.append(player, caption, remove);
+    figure.append(player, caption, captionControls.edit, captionControls.editor, remove);
     ui.list.append(figure);
   });
   const isFull = videos.length >= ui.maxVideos;
@@ -795,7 +852,7 @@ if (archiveForm && archivePin && archiveStatus && archiveContent && archiveLock 
 }
 
 if (secretRoomAccessForm && secretRoomPassword && secretRoomStatus && secretRoomContent && secretRoomLock
-  && secretRoomStoryForm && secretRoomStoryTitle && secretRoomStoryBody && secretRoomStoryList
+  && secretRoomStoryForm && secretRoomStoryTitle && secretRoomStoryBody && secretRoomStoryTheme && secretRoomStoryList
   && secretRoomPhotoList && secretRoomPhotoCount && secretRoomPhotoEmpty && secretRoomPhotoForm
   && secretRoomPhotoInput && secretRoomPhotoFileInput && secretRoomPhotoCaption
   && secretRoomPhotoPreview && secretRoomPhotoPreviewImage && secretRoomPhotoPreviewCaption) {
@@ -856,7 +913,7 @@ if (secretRoomAccessForm && secretRoomPassword && secretRoomStatus && secretRoom
     try {
       const result = await callArchive(
         'secret_room_story_create',
-        { title: secretRoomStoryTitle.value, body: secretRoomStoryBody.value },
+        { title: secretRoomStoryTitle.value, body: secretRoomStoryBody.value, theme: secretRoomStoryTheme.value },
         secretRoomSession,
       );
       secretRoomStoryForm.reset();

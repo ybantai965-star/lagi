@@ -11,14 +11,14 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="graduation.css" />
-    <link rel="stylesheet" href="archive.css" />
+    <link rel="stylesheet" href="archive.css?v=caption-editor-1" />
     <link rel="stylesheet" href="photo-gallery.css" />
-    <link rel="stylesheet" href="secret-room.css" />
+    <link rel="stylesheet" href="secret-room.css?v=story-themes-1" />
     <link rel="stylesheet" href="private-options.css" />
     <link rel="stylesheet" href="private-spaces-design.css" />
     <link rel="stylesheet" href="photo-picker.css" />
     <script src="supabase-config.js"></script>
-    <script src="script.js?v=railway-ffmpeg-1" defer></script>
+    <script src="script.js?v=secret-room-themes-1" defer></script>
   </head>
   <body>
     <div class="page-glow" aria-hidden="true"></div>
@@ -96,7 +96,7 @@
           <div class="archive-columns">
             <section class="archive-stories">
               <div class="archive-section-heading"><span class="archive-number">01</span><h4>Cerita bersama</h4></div>
-              <form class="story-form" id="secret-room-story-form"><label for="secret-room-story-title">Judul cerita</label><input id="secret-room-story-title" name="title" maxlength="100" placeholder="Contoh: Kenangan kita" required /><label for="secret-room-story-body">Cerita</label><textarea id="secret-room-story-body" name="body" rows="5" maxlength="5000" placeholder="Tulis cerita untuk ruang ini…" required></textarea><button class="button button-primary" type="submit">Simpan cerita <span aria-hidden="true">↗</span></button></form>
+              <form class="story-form" id="secret-room-story-form"><label for="secret-room-story-title">Judul cerita</label><input id="secret-room-story-title" name="title" maxlength="100" placeholder="Contoh: Kenangan kita" required /><label for="secret-room-story-body">Cerita</label><textarea id="secret-room-story-body" name="body" rows="5" maxlength="5000" placeholder="Tulis cerita untuk ruang ini…" required></textarea><label for="secret-room-story-theme">Tema cerita</label><select id="secret-room-story-theme" name="theme"><option value="aurora">Aurora — cahaya utara</option><option value="sunset">Senja — langit jingga</option><option value="sakura">Sakura — bunga musim semi</option><option value="ocean">Samudra — biru laut</option><option value="lavender">Lavender — ungu lembut</option><option value="emerald">Hutan zamrud — hijau teduh</option><option value="golden">Golden hour — keemasan</option><option value="rose">Rose — merah muda</option><option value="midnight">Tengah malam — bintang</option><option value="celestial">Celestial — kosmik</option></select><button class="button button-primary" type="submit">Simpan cerita <span aria-hidden="true">↗</span></button></form>
               <div class="story-list" id="secret-room-story-list" aria-live="polite"></div>
             </section>
             <section class="archive-memory">
@@ -109,7 +109,7 @@
                 <figure class="photo-preview" id="secret-room-photo-preview" hidden><img id="secret-room-photo-preview-image" alt="Pratinjau foto ruang rahasia" /><figcaption id="secret-room-photo-preview-caption"></figcaption></figure>
                 <button class="button button-primary photo-submit" type="submit">Simpan foto <span aria-hidden="true">↗</span></button>
               </form>
-              <div class="archive-section-heading video-section-heading"><span class="archive-number">03</span><h4>Video bersama <span class="photo-count" id="secret-room-video-count">0/5</span></h4></div>
+              <div class="archive-section-heading video-section-heading"><span class="archive-number">03</span><h4>Video bersama <span class="photo-count" id="secret-room-video-count">0/1</span></h4></div>
               <div class="private-video-list" id="secret-room-video-list"></div>
               <p class="archive-photo-empty" id="secret-room-video-empty">Belum ada video di ruang ini.</p>
               <form class="video-upload" id="secret-room-video-form">

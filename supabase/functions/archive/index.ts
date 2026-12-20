@@ -16,6 +16,10 @@ const maxSecretRoomVideoSize = 20 * 1024 * 1024;
 const maxFunctionRequestSize = 10 * 1024 * 1024;
 const allowedVideoTypes = new Set(["video/mp4", "video/webm", "video/quicktime", "video/3gpp"]);
 const maxVideoCompressionInputSize = 150 * 1024 * 1024;
+const allowedStoryThemes = new Set([
+  "aurora", "sunset", "sakura", "ocean", "lavender",
+  "emerald", "golden", "rose", "midnight", "celestial",
+]);
 
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -228,7 +232,7 @@ async function uploadVideo(body: Record<string, unknown>, roomId: string | null 
       });
   } catch (error) {
     if (error instanceof Error && (
-      error.message.includes("maksimal 2 video") || error.message.includes("maksimal 5 video")
+      error.message.includes("maksimal 2 video") || error.message.includes("maksimal 1 video")
     )) {
       return response({ error: error.message }, 409);
     }
@@ -375,6 +379,24 @@ async function abortVideoUpload(body: Record<string, unknown>, roomId: string | 
   return response({ ok: true });
 }
 
+async function updateMediaCaption(body: Record<string, unknown>, table: string, roomId: string | null = null) {
+  const id = typeof body.id === "string" ? body.id : "";
+  const caption = typeof body.caption === "string" ? body.caption.trim() : "";
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return response({ error: "ID media tidak valid." }, 400);
+  if (caption.length > 200) return response({ error: "Caption maksimal 200 karakter." }, 400);
+  const roomFilter = roomId ? `&room_id=eq.${encodeURIComponent(roomId)}` : "";
+  const rows = await rest(
+    `${table}?id=eq.${encodeURIComponent(id)}${roomFilter}&select=id,caption`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ caption }),
+    },
+  ) as { id: string; caption: string }[];
+  if (!rows.length) return response({ error: "Media tidak ditemukan di ruang ini." }, 404);
+  return response({ caption: rows[0].caption });
+}
+
 function getIp(request: Request) {
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
     || request.headers.get("cf-connecting-ip")
@@ -497,7 +519,7 @@ async function handleSecretRoom(request: Request, body: Record<string, unknown>)
       return response({ token: await makeVideoCompressionToken(maxSecretRoomVideoSize) });
     case "secret_room_list": {
       const stories = await rest(
-        `secret_room_stories?room_id=eq.${roomId}&select=id,title,body,created_at&order=created_at.desc`,
+        `secret_room_stories?room_id=eq.${roomId}&select=id,title,body,theme,created_at&order=created_at.desc`,
       );
       const photos = await rest(
         `secret_room_photos?room_id=eq.${roomId}&select=id,object_name,caption,created_at&order=created_at.desc`,
@@ -523,13 +545,15 @@ async function handleSecretRoom(request: Request, body: Record<string, unknown>)
     case "secret_room_story_create": {
       const title = typeof body.title === "string" ? body.title.trim() : "";
       const story = typeof body.body === "string" ? body.body.trim() : "";
+      const theme = typeof body.theme === "string" ? body.theme : "";
       if (!title || title.length > 100 || !story || story.length > 5000) {
         return response({ error: "Judul wajib diisi (maks. 100 karakter) dan cerita maksimal 5.000 karakter." }, 400);
       }
-      const rows = await rest("secret_room_stories?select=id,title,body,created_at", {
+      if (!allowedStoryThemes.has(theme)) return response({ error: "Tema cerita tidak valid." }, 400);
+      const rows = await rest("secret_room_stories?select=id,title,body,theme,created_at", {
         method: "POST",
         headers: { Prefer: "return=representation" },
-        body: JSON.stringify({ room_id: roomId, title, body: story }),
+        body: JSON.stringify({ room_id: roomId, title, body: story, theme }),
       });
       return response({ story: rows[0] }, 201);
     }
@@ -542,6 +566,8 @@ async function handleSecretRoom(request: Request, body: Record<string, unknown>)
       );
       return response({ ok: true });
     }
+    case "secret_room_photo_caption_update":
+      return await updateMediaCaption(body, "secret_room_photos", roomId);
     case "secret_room_photo_upload": {
       const caption = typeof body.caption === "string" ? body.caption.trim() : "";
       if (caption.length > 200) return response({ error: "Caption foto maksimal 200 karakter." }, 400);
@@ -607,6 +633,8 @@ async function handleSecretRoom(request: Request, body: Record<string, unknown>)
     }
     case "secret_room_video_upload":
       return await uploadVideo(body, roomId);
+    case "secret_room_video_caption_update":
+      return await updateMediaCaption(body, "secret_room_videos", roomId);
     case "secret_room_video_upload_complete":
       return await completeVideoUpload(body, roomId);
     case "secret_room_video_upload_abort":
@@ -711,6 +739,10 @@ async function handleAuthorized(request: Request, body: Record<string, unknown>)
       await rest(`archive_videos?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
       return response({ ok: true });
     }
+    case "photo_caption_update":
+      return await updateMediaCaption(body, "archive_photos");
+    case "video_caption_update":
+      return await updateMediaCaption(body, "archive_videos");
     case "upload": {
       const caption = typeof body.caption === "string" ? body.caption.trim() : "";
       if (caption.length > 200) return response({ error: "Caption foto maksimal 200 karakter." }, 400);
