@@ -447,57 +447,70 @@ async function compressVideoForUpload(file, maxSize, reportProgress) {
 
   mediaBunnyModulePromise ||= import(mediaBunnyBundleUrl);
   const { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } = await mediaBunnyModulePromise;
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const minimumTargetSize = Math.floor(maxSize * 0.7);
+  let targetSize = Math.max(minimumTargetSize, Math.min(maxSize - mebibyte, 49 * mebibyte));
+  const audioBitrate = 96_000;
+  const maxAttempts = 4;
 
-  try {
-    const videoTrack = await input.getPrimaryVideoTrack();
-    if (!videoTrack) throw new Error('Video tidak memiliki jalur gambar yang dapat dikompres.');
-    const duration = await input.getDurationFromMetadata([videoTrack]) || await videoTrack.computeDuration();
-    const sourceHeight = await videoTrack.getDisplayHeight();
-    if (!Number.isFinite(duration) || duration <= 0) {
-      throw new Error('Durasi video tidak dapat dibaca untuk kompresi.');
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    try {
+      const videoTrack = await input.getPrimaryVideoTrack();
+      if (!videoTrack) throw new Error('Video tidak memiliki jalur gambar yang dapat dikompres.');
+      const duration = await input.getDurationFromMetadata([videoTrack]) || await videoTrack.computeDuration();
+      const sourceHeight = await videoTrack.getDisplayHeight();
+      if (!Number.isFinite(duration) || duration <= 0) {
+        throw new Error('Durasi video tidak dapat dibaca untuk kompresi.');
+      }
+
+      const videoBitrate = Math.max(64_000, Math.floor((targetSize * 8) / duration - audioBitrate));
+      const target = new BufferTarget();
+      const output = new Output({
+        format: new Mp4OutputFormat({ fastStart: false }),
+        target,
+      });
+      const conversion = await Conversion.init({
+        input,
+        output,
+        tracks: 'primary',
+        video: {
+          codec: 'avc',
+          bitrate: videoBitrate,
+          ...(sourceHeight > 720 ? { height: 720, frameRate: 24 } : {}),
+          hardwareAcceleration: 'no-preference',
+        },
+        audio: { codec: 'aac', bitrate: audioBitrate },
+      });
+      if (!conversion.isValid) {
+        throw new Error('Perangkat tidak mendukung codec yang diperlukan. Coba Chrome atau Edge terbaru.');
+      }
+
+      conversion.onProgress = (progress) => {
+        const overallProgress = ((attempt + progress) / maxAttempts) * 100;
+        reportProgress(Math.min(99, Math.floor(overallProgress)));
+      };
+      await conversion.execute();
+      if (!target.buffer) throw new Error('Browser tidak menghasilkan file video terkompresi.');
+
+      const result = new Blob([target.buffer], { type: 'video/mp4' });
+      if (result.size <= maxSize) {
+        const baseName = file.name.replace(/\.[^.]+$/, '');
+        reportProgress(100);
+        return new File([result], `${baseName}-compressed.mp4`, { type: 'video/mp4' });
+      }
+
+      const nextTargetSize = Math.max(
+        minimumTargetSize,
+        Math.floor(targetSize * (maxSize / result.size) * 0.95),
+      );
+      if (attempt === maxAttempts - 1 || nextTargetSize >= targetSize) break;
+      targetSize = nextTargetSize;
+    } finally {
+      input.dispose();
     }
-
-    const mebibyte = 1024 * 1024;
-    const minimumTargetSize = Math.max(0, maxSize - 2 * mebibyte);
-    const targetSize = Math.max(minimumTargetSize, Math.min(maxSize - mebibyte, 49 * mebibyte));
-    const audioBitrate = 96_000;
-    const videoBitrate = Math.max(64_000, Math.floor((targetSize * 8) / duration - audioBitrate));
-    const target = new BufferTarget();
-    const output = new Output({
-      format: new Mp4OutputFormat({ fastStart: false }),
-      target,
-    });
-    const conversion = await Conversion.init({
-      input,
-      output,
-      tracks: 'primary',
-      video: {
-        codec: 'avc',
-        bitrate: videoBitrate,
-        ...(sourceHeight > 720 ? { height: 720, frameRate: 24 } : {}),
-        hardwareAcceleration: 'no-preference',
-      },
-      audio: { codec: 'aac', bitrate: audioBitrate },
-    });
-    if (!conversion.isValid) {
-      throw new Error('Perangkat tidak mendukung codec yang diperlukan. Coba Chrome atau Edge terbaru.');
-    }
-
-    conversion.onProgress = (progress) => reportProgress(Math.min(99, Math.floor(progress * 100)));
-    await conversion.execute();
-    if (!target.buffer) throw new Error('Browser tidak menghasilkan file video terkompresi.');
-
-    const result = new Blob([target.buffer], { type: 'video/mp4' });
-    if (result.size > maxSize) {
-      throw new Error('Hasil kompresi masih melebihi batas ukuran. Coba video yang lebih pendek.');
-    }
-    const baseName = file.name.replace(/\.[^.]+$/, '');
-    reportProgress(100);
-    return new File([result], `${baseName}-compressed.mp4`, { type: 'video/mp4' });
-  } finally {
-    input.dispose();
   }
+
+  throw new Error('Hasil kompresi masih melebihi batas setelah beberapa percobaan. Coba video yang lebih pendek atau resolusi lebih rendah.');
 }
 
 function uploadSignedVideo(file, contentType, upload, onProgress) {
