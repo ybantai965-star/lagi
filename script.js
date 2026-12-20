@@ -458,7 +458,9 @@ async function compressVideoForUpload(file, maxSize, reportProgress) {
       throw new Error('Durasi video tidak dapat dibaca untuk kompresi.');
     }
 
-    const targetSize = Math.floor(maxSize * 0.75);
+    const mebibyte = 1024 * 1024;
+    const minimumTargetSize = Math.max(0, maxSize - 2 * mebibyte);
+    const targetSize = Math.max(minimumTargetSize, Math.min(maxSize - mebibyte, 49 * mebibyte));
     const audioBitrate = 96_000;
     const videoBitrate = Math.max(64_000, Math.floor((targetSize * 8) / duration - audioBitrate));
     const target = new BufferTarget();
