@@ -481,8 +481,8 @@ async function compressVideoForUpload(file, maxSize, reportProgress) {
             video: {
               codec: 'avc',
               bitrate: videoBitrate,
-              frameRate: 24,
-              ...(sourceHeight > 720 ? { height: 720 } : {}),
+              frameRate: 20,
+              ...(sourceHeight > 540 ? { height: 540 } : {}),
               hardwareAcceleration,
             },
             audio: { codec: 'aac', bitrate: audioBitrate },
