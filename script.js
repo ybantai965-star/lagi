@@ -451,7 +451,7 @@ async function compressVideoForUpload(file, maxSize, reportProgress) {
   const minimumTargetSize = Math.floor(maxSize * 0.7);
   let targetSize = Math.max(minimumTargetSize, Math.min(maxSize - mebibyte, 49 * mebibyte));
   const audioBitrate = 96_000;
-  const maxAttempts = 4;
+  const maxAttempts = 3;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
@@ -465,23 +465,34 @@ async function compressVideoForUpload(file, maxSize, reportProgress) {
       }
 
       const videoBitrate = Math.max(64_000, Math.floor((targetSize * 8) / duration - audioBitrate));
-      const target = new BufferTarget();
-      const output = new Output({
-        format: new Mp4OutputFormat({ fastStart: false }),
-        target,
-      });
-      const conversion = await Conversion.init({
-        input,
-        output,
-        tracks: 'primary',
-        video: {
-          codec: 'avc',
-          bitrate: videoBitrate,
-          ...(sourceHeight > 720 ? { height: 720, frameRate: 24 } : {}),
-          hardwareAcceleration: 'no-preference',
-        },
-        audio: { codec: 'aac', bitrate: audioBitrate },
-      });
+      let target;
+      let conversion;
+      for (const hardwareAcceleration of ['prefer-hardware', 'no-preference']) {
+        target = new BufferTarget();
+        const output = new Output({
+          format: new Mp4OutputFormat({ fastStart: false }),
+          target,
+        });
+        try {
+          conversion = await Conversion.init({
+            input,
+            output,
+            tracks: 'primary',
+            video: {
+              codec: 'avc',
+              bitrate: videoBitrate,
+              frameRate: 24,
+              ...(sourceHeight > 720 ? { height: 720 } : {}),
+              hardwareAcceleration,
+            },
+            audio: { codec: 'aac', bitrate: audioBitrate },
+          });
+        } catch (error) {
+          if (hardwareAcceleration === 'prefer-hardware') continue;
+          throw error;
+        }
+        if (conversion.isValid) break;
+      }
       if (!conversion.isValid) {
         throw new Error('Perangkat tidak mendukung codec yang diperlukan. Coba Chrome atau Edge terbaru.');
       }
