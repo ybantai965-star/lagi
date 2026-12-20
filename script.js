@@ -447,6 +447,7 @@ async function compressVideoForUpload(file, maxSize, reportProgress) {
 
   mediaBunnyModulePromise ||= import(mediaBunnyBundleUrl);
   const { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } = await mediaBunnyModulePromise;
+  const mebibyte = 1024 * 1024;
   const minimumTargetSize = Math.floor(maxSize * 0.7);
   let targetSize = Math.max(minimumTargetSize, Math.min(maxSize - mebibyte, 49 * mebibyte));
   const audioBitrate = 96_000;
